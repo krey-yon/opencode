@@ -62,11 +62,11 @@ pub(crate) mod layer {
     pub const ALL: &[OverlayLayer] = &[
         SURFACE_POPOVER,
         SWITCHER,
-        MEDIA_LIGHTBOX,
         ACTION_DIALOG,
         FLOATING_CHROME,
         DIALOG,
         ELEVATED_DIALOG,
+        MEDIA_LIGHTBOX,
         CHROME_POPUP,
         PLUGIN_TOP,
         TOAST,

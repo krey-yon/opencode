@@ -633,7 +633,8 @@ fn viewer_inner(
         p,
         PreviewArgs { name: v.name.clone(), natural, image, fade, labels, zoom: &store.zoom, window, reduced_motion, landing },
     );
-    vec![scrim, preview]
+    // Raise above `.raise()`d dialogs (and keep `CHROME_POPUP`/`PLUGIN_TOP`/`TOAST` above via `layer::ALL`).
+    vec![scrim.raise(), preview.escape_band(rune::EscapeBand::MODAL).raise()]
 }
 
 /// The open viewer, over the whole window: a scrim, and the preview.

@@ -341,6 +341,25 @@ pub(crate) static SHIFT_HELD: opencode_kernel::Slot<bool> = opencode_kernel::Slo
 /// Live bare-Alt key state for `Alt+Click` to `@`-mention composer attachments (`opencode#68157`).
 pub(crate) static ALT_HELD: opencode_kernel::Slot<bool> = opencode_kernel::Slot::new();
 
+fn viewer_key(s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    if ev.key != rune::Key::Escape
+        || ev.mods != rune::Mods::default()
+        || s.composer_ext.attach.store.viewing.is_none()
+    {
+        return false;
+    }
+    if tx.key_repeat() {
+        return true;
+    }
+    if s.composer_ext.attach.store.zoom.owns_escape() {
+        s.composer_ext.attach.store.zoom.fit(tx);
+        return true;
+    }
+    s.composer_ext.attach.store.viewing = None;
+    tx.instant();
+    true
+}
+
 /// Kernel feature registration for composer attachments, dropzone, slash commands, and suggestions.
 pub struct ComposerInputFeature;
 
@@ -558,7 +577,13 @@ impl Feature<App> for ComposerInputFeature {
                 .with_render(crate::overlays::layer::MEDIA_LIGHTBOX, |s, cx| {
                     let p = &crate::palette::pal(s.dark(cx));
                     viewer(s, p, cx)
-                }),
+                })
+                // Runs in `key_band::MODAL` ahead of dialogs (which paint below `MEDIA_LIGHTBOX`)
+                // and after `PLUGIN_TOP` plugin overlays so Escape closes the topmost layer first.
+                .with_key_in(crate::overlays::key_band::MODAL, viewer_key)
+                .after_key("plugin.popover")
+                .after_key("plugin.tooltip")
+                .after_key("plugin.dnd"),
         );
         // Pressing Escape during a file drag clears the dropzone (`attachments.ts:212`).
         builder.register_escape_layer(

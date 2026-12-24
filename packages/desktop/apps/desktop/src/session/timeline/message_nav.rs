@@ -335,8 +335,8 @@ impl Feature<App> for HistoryFeature {
                 .with_render(crate::overlays::layer::DIALOG, |s, cx| {
                     split::render_overlay(s, cx, HistoryOverlay::Fork)
                 })
-                // Visually in DIALOG (above `overlay.diagram`), kept in `key_band::MID` after
-                // `glitch`/`demo`/`overlay.diagram` to preserve existing key precedence.
+                // Visually in DIALOG; kept in `key_band::MID` after `glitch`/`demo`/`overlay.diagram`
+                // to preserve existing key precedence.
                 .with_key_in(crate::overlays::key_band::MID, |s, ev, tx| s.fork_key(ev, tx))
                 .after_key("overlay.diagram")
                 .with_dismiss(|s, _| s.close_fork_dialog(true)),

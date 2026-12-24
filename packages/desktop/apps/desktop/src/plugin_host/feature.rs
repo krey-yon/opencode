@@ -275,6 +275,7 @@ impl opencode_kernel::Feature<App> for PluginHostFeature {
                 })
                 .above(crate::mcp::SIGN_IN_OVERLAY_ID)
                 .with_key(dialog_key_standard)
+                .after_key("overlay.attachments.viewer")
                 .with_dismiss(requests::dismiss_dialog),
         );
         builder.register_overlay(
@@ -309,6 +310,7 @@ impl opencode_kernel::Feature<App> for PluginHostFeature {
                 })
                 .above("plugin.dialog")
                 .with_key(ui::prompt_dialog::key)
+                .after_key("overlay.attachments.viewer")
                 .with_dismiss(ui::prompt_dialog::dismiss),
         );
         builder.register_overlay(
