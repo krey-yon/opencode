@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
-import { context, modules } from "./compat.js"
+import { readFileSync } from "node:fs"
+import { context, modules, transformSolidJsx } from "./compat.js"
 
 type Json = any
 
@@ -2019,4 +2020,142 @@ test("a dialog of the plugin's own the host refuses is closed for it", async () 
   const before = surfaceKeys(fake).length
   ctx.ui.dialog.set({ size: "large" })
   expect(surfaceKeys(fake).length).toBe(before)
+})
+
+function compileJsx(source: string) {
+  const transformed = transformSolidJsx(source)
+  const stripped = new Bun.Transpiler({ loader: "ts" }).transformSync(transformed)
+  const withoutImport = stripped.replace(/^import\s+\{([^}]+)\}\s+from\s+"@opentui\/solid"\s*;?\s*/m, "")
+  const match = /^import\s+\{([^}]+)\}\s+from\s+"@opentui\/solid"/m.exec(stripped)
+  const opentuiSolid = modules["@opentui/solid"] as Json
+  const names: string[] = []
+  const values: unknown[] = []
+  if (match) {
+    for (const part of match[1]!.split(",")) {
+      const [orig, alias] = part.trim().split(/\s+as\s+/)
+      names.push(alias!.trim())
+      values.push(opentuiSolid[orig!.trim()])
+    }
+  }
+  return { transformed, run: (extra: Record<string, unknown> = {}) => new Function(...names, ...Object.keys(extra), withoutImport)(...values, ...Object.values(extra)) }
+}
+
+test("transformSolidJsx keeps reactive text, props, and mixed children live", () => {
+  const { run } = compileJsx(`
+    return (api: any) => {
+      const [tick, setTick] = api.createSignal(0)
+      const [color, setColor] = api.createSignal("red")
+      const [shown, setShown] = api.createSignal(false)
+      const node = (
+        <box>
+          <text>a</text>
+          {shown() && <text fg={color()}>{tick()}</text>}
+          <text>tick {tick()}</text>
+        </box>
+      )
+      return { node, setTick, setColor, setShown }
+    }
+  `)
+  let out: Json
+  const dispose = solid.createRoot((cleanup: () => void) => {
+    out = run()({ createSignal: solid.createSignal })
+    return cleanup
+  })
+  try {
+    const texts = () => out.node.children.filter((c: Json) => c.tag === "text").map((c: Json) => c.children.map((t: Json) => t.text).join(""))
+    expect(texts()).toEqual(["a", "tick 0"])
+    out.setShown(true)
+    out.setTick(2)
+    out.setColor("blue")
+    expect(texts()).toEqual(["a", "2", "tick 2"])
+    expect(out.node.children.filter((c: Json) => c.tag === "text")[1].props.fg).toBe("blue")
+    out.setShown(false)
+    expect(texts()).toEqual(["a", "tick 2"])
+  } finally {
+    dispose()
+  }
+})
+
+test("transformSolidJsx makes <Show> lazy and preserves <For>, spreads, refs, and fragments", () => {
+  const { run } = compileJsx(`
+    return (api: any) => {
+      const { Show, For, createSignal } = api
+      const [show, setShow] = createSignal(false)
+      const [items, setItems] = createSignal(["x", "y"])
+      const [fg, setFg] = createSignal("green")
+      let mounts = 0
+      let refNode: any
+      let cbNode: any
+      const Child = () => {
+        mounts++
+        return <text ref={refNode}>child</text>
+      }
+      const Box = (props: any) => <box {...props} fg={fg()} ref={(n: any) => { cbNode = n }}>{props.children}</box>
+      const root = (
+        <Box id="wrap">
+          <Show when={show()} fallback={<text>off</text>}>
+            <Child />
+          </Show>
+          <For each={items()}>{(item) => <text>{item}</text>}</For>
+          <text><>hi {items().length}<span>end</span></></text>
+        </Box>
+      )
+      return { root, setShow, setItems, setFg, stats: () => ({ mounts, refTag: refNode?.tag, cbTag: cbNode?.tag }) }
+    }
+  `)
+  let out: Json
+  const dispose = solid.createRoot((cleanup: () => void) => {
+    out = run()({ Show: solid.Show, For: solid.For, createSignal: solid.createSignal })
+    return cleanup
+  })
+  try {
+    expect(out.stats().mounts).toBe(0)
+    expect(out.stats().cbTag).toBe("box")
+    expect(out.root.props.id).toBe("wrap")
+    expect(out.root.props.fg).toBe("green")
+    out.setFg("yellow")
+    expect(out.root.props.fg).toBe("yellow")
+    out.setShow(true)
+    expect(out.stats().mounts).toBe(1)
+    expect(out.stats().refTag).toBe("text")
+    out.setItems(["a", "b", "c"])
+    const flatten = (node: Json): string => (node.tag === "#text" ? (node.text ?? "") : node.children.map(flatten).join(""))
+    expect(out.root.children.filter((c: Json) => c.tag === "text").map(flatten)).toEqual([
+      "child",
+      "a",
+      "b",
+      "c",
+      "hi 3end",
+    ])
+  } finally {
+    dispose()
+  }
+})
+
+test("transformSolidJsx preserves TypeScript generics, comparisons, regexes, and templates", () => {
+  const source = [
+    "const [list] = createSignal<string[]>([])",
+    "const id = <T,>(x: T) => <text>{String(x)}</text>",
+    "const bounded = <T extends string>(x: T) => x",
+    "const cmp = a < b && c > d",
+    "const re = /<text>/g",
+    "const tpl = `${a < b ? <text>yes</text> : <text>no</text>}`",
+    "const nested = <box>{show() && <text>{tpl}</text>}</box>",
+  ].join("\n")
+  const transformed = transformSolidJsx(source)
+  expect(transformed).toContain("createSignal<string[]>([])")
+  expect(transformed).toContain("const id = <T,>(x: T) =>")
+  expect(transformed).toContain("const bounded = <T extends string>(x: T) => x")
+  expect(transformed).toContain("const cmp = a < b && c > d")
+  expect(transformed).toContain("const re = /<text>/g")
+  expect(() => new Bun.Transpiler({ loader: "ts" }).transformSync(transformed)).not.toThrow()
+})
+
+test("transformSolidJsx transpiles bundled example TSX plugins with Bun ts loader", () => {
+  const transpiler = new Bun.Transpiler({ loader: "ts" })
+  for (const rel of ["examples/pipe/v2probe/tui.tsx", "examples/pipe/hello/tui.tsx"]) {
+    const file = new URL(`../../${rel}`, import.meta.url)
+    const transformed = transformSolidJsx(readFileSync(file, "utf8"))
+    expect(() => transpiler.transformSync(transformed)).not.toThrow()
+  }
 })

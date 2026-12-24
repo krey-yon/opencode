@@ -8,7 +8,7 @@ import { existsSync, readFileSync, writeSync } from "node:fs"
 import { pathToFileURL } from "node:url"
 import { isBuiltin } from "node:module"
 import { plugin as runtime } from "bun"
-import { context as compat, inside, modules, real, reported } from "./compat.js"
+import { context as compat, inside, modules, real, reported, transformSolidJsx } from "./compat.js"
 
 const MAGIC = "opencode-js-host"
 const VERSION = 1
@@ -59,6 +59,12 @@ runtime({
       })()
       if (inside(root, resolved) || inside(root, real(resolved)) || builtin(resolved)) return undefined
       throw new Error(`${args.path} ${OUTSIDE}`)
+    })
+    build.onLoad({ filter: /\.[cm]?[jt]sx(?:\?.*)?$/ }, (args) => {
+      const file = args.path.split("?", 1)[0]!
+      const source = readFileSync(file, "utf8")
+      const loader = /\.[cm]?tsx$/i.test(file) ? "ts" : "js"
+      return { contents: transformSolidJsx(source), loader }
     })
   },
 })

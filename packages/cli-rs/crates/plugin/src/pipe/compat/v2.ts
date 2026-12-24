@@ -953,7 +953,7 @@ export function context(base: Base, carrier: Carrier) {
             createComponent(PluginContext.Provider, {
               value: ctx,
               get children() {
-                return render(props)
+                return createComponent(render, props)
               },
             })
           const at = key(cx)

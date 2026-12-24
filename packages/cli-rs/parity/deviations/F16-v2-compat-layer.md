@@ -11,9 +11,10 @@ read once as the component is created; a local module compiles with Solid's comp
 Solid's universal renderer into plain nodes, which each view reads into a contract 2.0 tree for the host to draw. The JS host is on unless
 `OPENCODE_PLUGIN_JS` is `0`, `false` or `off`. What differs:
 
-- **Every module compiles as an installed one**, with Bun's JSX transform: a local TSX plugin that relies on Solid's
-  compiler for props that follow signals renders them once, as the same plugin installed from npm does in TS. A
-  function child, a `ref` and a memo follow their signals as in TS.
+- **Local JSX/TSX modules compile with reactive Solid getters and effects** via the compatibility layer's built-in
+  universal-renderer transform (`crates/plugin/src/pipe/compat/solid-jsx.ts`) before Bun strips TypeScript types, so
+  dynamic props and children follow their signals and `<Show>` mounts children lazily. Precompiled `.js` modules that
+  call `@opentui/solid/jsx-runtime` directly keep the plain runtime fallback.
 - **Reads are snapshots** the host pushes. A render that read one the host has not pushed yet renders again once it
   came, at most three times; after that a read that is late shows in a render only if the plugin's JSX follows it. A
   setup gets the route, `info` and the route's session at once, and a call the route while the plugin does not watch

@@ -2006,3 +2006,114 @@ fn keys_typed_as_a_dialog_opens_wait_for_the_focus_its_first_tree_asks_for() {
     let ahead = || calls(&log).into_iter().filter_map(|call| call.get("ahead").cloned()).collect::<Vec<_>>();
     pipe.until("the field heard the keys", || ahead().last() == Some(&json!("ab")));
 }
+
+#[test]
+fn a_slot_claim_with_local_signal_interval_repaints() {
+    let Some(config) = config() else { return };
+    let root = opencode_util::temp::tempdir().unwrap();
+    let plugin = root.path().join("config/plugins/tick");
+    std::fs::create_dir_all(&plugin).unwrap();
+    std::fs::write(
+        plugin.join("tui.tsx"),
+        r#"/** @jsxImportSource @opentui/solid */
+import { Plugin } from "@opencode/plugin/tui"
+import { createSignal, onCleanup, onMount } from "solid-js"
+
+export default Plugin.define({
+  id: "example.tick",
+  setup(ctx) {
+    return ctx.ui.slot({
+      append: "prompt.footer.status",
+      render: () => {
+        const [frame, setFrame] = createSignal(0)
+        onMount(() => {
+          const timer = setInterval(() => setFrame((n) => n + 1), 30)
+          onCleanup(() => clearInterval(timer))
+        })
+        return <text>{`tick ${frame()}`}</text>
+      },
+    })
+  },
+})
+"#,
+    )
+    .unwrap();
+    let harness = support::mount(80, 24, Deps { route: Route::Home, ..support::deps(Arc::new(support::empty())) });
+    let external = External { config_dir: root.path().join("config"), cwd: root.path().to_path_buf() };
+    external_with(&harness.tui, external, Some(config));
+    let pipe = Pipe { harness, root };
+    pipe.active("example.tick");
+    pipe.harness.wait("the slot repainted past tick 0", || {
+        pipe.settle();
+        let text = pipe.harness.app.text();
+        text.contains("tick 1") || text.contains("tick 2") || text.contains("tick 3")
+    });
+}
+
+#[test]
+fn a_show_in_a_slot_claim_mounts_its_child_lazily() {
+    let Some(config) = config() else { return };
+    let root = opencode_util::temp::tempdir().unwrap();
+    let plugin = root.path().join("config/plugins/lazy");
+    let log = root.path().join("mounts.log");
+    std::fs::create_dir_all(&plugin).unwrap();
+    std::fs::write(
+        plugin.join("tui.tsx"),
+        format!(
+            r#"/** @jsxImportSource @opentui/solid */
+import {{ appendFileSync }} from "node:fs"
+import {{ Plugin }} from "@opencode/plugin/tui"
+import {{ Show, createSignal, onCleanup, onMount }} from "solid-js"
+
+const LOG = {log:?}
+
+function Child() {{
+  const [n, setN] = createSignal(0)
+  onMount(() => {{
+    appendFileSync(LOG, "mounted\n")
+    const timer = setInterval(() => setN((v) => v + 1), 30)
+    onCleanup(() => clearInterval(timer))
+  }})
+  return <text>{{`on ${{n()}}`}}</text>
+}}
+
+export default Plugin.define({{
+  id: "example.lazy",
+  setup(ctx) {{
+    const [shown, setShown] = createSignal(false)
+    ctx.keymap.layer(() => ({{
+      mode: "global",
+      commands: [{{ id: "lazy.toggle", run: () => void setShown((v) => !v) }}],
+    }}))
+    return ctx.ui.slot({{
+      append: "prompt.footer.status",
+      render: () => (
+        <Show when={{shown()}} fallback={{<text>off</text>}}>
+          <Child />
+        </Show>
+      ),
+    }})
+  }},
+}})
+"#
+        ),
+    )
+    .unwrap();
+    let harness = support::mount(80, 24, Deps { route: Route::Home, ..support::deps(Arc::new(support::empty())) });
+    let external = External { config_dir: root.path().join("config"), cwd: root.path().to_path_buf() };
+    external_with(&harness.tui, external, Some(config));
+    let pipe = Pipe { harness, root };
+    pipe.active("example.lazy");
+    pipe.harness.wait("fallback rendered", || {
+        pipe.settle();
+        pipe.harness.app.text().contains("off")
+    });
+    assert!(!log.exists(), "Child mounted while <Show when={{false}}> was closed");
+    pipe.harness.tui.keymap.dispatch("lazy.toggle", None);
+    pipe.harness.wait("Child mounted and ticked", || {
+        pipe.settle();
+        let text = pipe.harness.app.text();
+        text.contains("on 1") || text.contains("on 2") || text.contains("on 3")
+    });
+    assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
+}
